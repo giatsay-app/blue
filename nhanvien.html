@@ -41,6 +41,17 @@ html,body{margin:0;padding:0;font-family:'Be Vietnam Pro',system-ui,-apple-syste
 .mask-r{-webkit-mask-image:linear-gradient(to right,#000 82%,transparent);mask-image:linear-gradient(to right,#000 82%,transparent)}
 .mask-l{-webkit-mask-image:linear-gradient(to left,#000 82%,transparent);mask-image:linear-gradient(to left,#000 82%,transparent)}
 .mask-lr{-webkit-mask-image:linear-gradient(to right,transparent,#000 14%,#000 86%,transparent);mask-image:linear-gradient(to right,transparent,#000 14%,#000 86%,transparent)}
+@keyframes blDmFade{from{opacity:0}to{opacity:1}}
+@keyframes blDmPop{0%{opacity:0;transform:translateY(14px) scale(.94)}100%{opacity:1;transform:none}}
+@keyframes blDmWiggle{0%,100%{transform:rotate(0)}25%{transform:rotate(-8deg)}75%{transform:rotate(8deg)}}
+#bl-dormant{position:fixed;inset:0;z-index:2147483000;background:rgba(15,23,42,.74);display:flex;align-items:center;justify-content:center;padding:20px;animation:blDmFade .25s ease-out both;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+#bl-dormant .bl-dm-card{background:#fff;border-radius:22px;max-width:390px;width:100%;padding:24px 22px;text-align:center;box-shadow:0 24px 70px rgba(0,0,0,.35);animation:blDmPop .38s cubic-bezier(.2,.9,.3,1.2) both}
+#bl-dormant .bl-dm-ico{font-size:40px;line-height:1;display:inline-block;animation:blDmWiggle .7s ease-in-out .35s 2}
+#bl-dormant .bl-dm-title{margin-top:10px;font-size:18px;font-weight:800;color:#0f172a}
+#bl-dormant .bl-dm-text{margin-top:8px;font-size:14px;line-height:1.5;color:#475569}
+#bl-dormant .bl-dm-btn{margin-top:18px;width:100%;padding:13px 16px;border:0;border-radius:14px;background:#0e7490;color:#fff;font-size:15px;font-weight:800;cursor:pointer;transition:transform .15s}
+#bl-dormant .bl-dm-btn:active{transform:scale(.96)}
+#bl-dormant.bl-dm-warn .bl-dm-btn{background:#e11d48}
 @keyframes blStaleFade{from{opacity:0}to{opacity:1}}
 .stale-backdrop{animation:blStaleFade .25s ease-out both}
 @keyframes blStaleRing{0%{box-shadow:0 0 0 0 rgba(255,255,255,.55)}70%{box-shadow:0 0 0 14px rgba(255,255,255,0)}100%{box-shadow:0 0 0 0 rgba(255,255,255,0)}}
@@ -432,15 +443,105 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
     }
   })();
 
+  /* ===== MỖI MÁY CHỈ 1 CỬA SỔ ĐƯỢC GHI DỮ LIỆU (03/12/2026) =====
+     Lỗi đã gặp: app mở ở 2 cửa sổ trên CÙNG 1 máy (2 cửa sổ POS, cửa sổ app + tab Chrome, app Nhân viên + app Quản lý
+     trên cùng điện thoại) → 2 cửa sổ dùng chung 1 bộ nhớ; cửa sổ cũ còn giữ dữ liệu cũ, ghi đè lên → đơn / lượt thu mới
+     bị XÓA luôn trên Firebase, không để lại dấu vết.
+     Bây giờ: cửa sổ mở SAU CÙNG (hoặc vừa bấm "Dùng ở cửa sổ này") là cửa sổ duy nhất được ghi + đồng bộ; cửa sổ khác tự
+     khóa, không ghi gì nữa. Gặp bản app CŨ đang mở song song (không biết xin quyền) → khóa cửa sổ này + báo tắt cửa sổ kia. */
+  var WIN_ID='w'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+  var ACTIVE_KEY='laundry-active-window', WRITER_KEY='laundry-last-writer';
+  var dormant=false, dormantWhy='', lastWritten=null, raceFix=[];
+  var NOLOCK=false; try { NOLOCK=!!window.__noWinLock; } catch(e){}   // chỉ bản demo (2 khung app chung 1 trang) mới tắt khóa
+  var bc=null;
+  try { if(typeof BroadcastChannel==='function') bc=new BroadcastChannel('blue-laundry-window'); } catch(e){ bc=null; }
+  var myClaimAt=0;
+  /* Lời "giành quyền" của cửa sổ khác có MỚI HƠN của mình không (2 cửa sổ mở gần như cùng lúc → chỉ 1 cửa sổ thắng) */
+  function newerThanMine(r){ return !!r && !!r.id && r.id!==WIN_ID && ((r.at||0)>myClaimAt || ((r.at||0)===myClaimAt && String(r.id)>WIN_ID)); }
+  function claimWindow(){
+    var at=Date.now(); myClaimAt=at;
+    try { LS.setItem(ACTIVE_KEY, JSON.stringify({id:WIN_ID, at:at})); } catch(e){}
+    if(bc){ try { bc.postMessage({type:'claim', id:WIN_ID, at:at}); } catch(e){} }
+  }
+  function activeWinId(){ try { var r=JSON.parse(LS.getItem(ACTIVE_KEY)||'null'); return (r&&r.id)||null; } catch(e){ return null; } }
+  function reloadHere(){ try { location.reload(); } catch(e){} }
+  function showDormant(why){
+    try {
+      if(!document.body || document.getElementById('bl-dormant')) return;
+      var warn = why==='foreign';
+      var d=document.createElement('div');
+      d.id='bl-dormant'; if(warn) d.className='bl-dm-warn';
+      d.setAttribute('role','dialog'); d.setAttribute('data-dormant', why||'other');
+      d.innerHTML='<div class="bl-dm-card"><div class="bl-dm-ico">'+(warn?'\u26A0\uFE0F':'\uD83D\uDD12')+'</div>'+
+        '<div class="bl-dm-title">'+(warn?'App đang mở ở 2 cửa sổ':'Blue Laundry đang mở ở cửa sổ khác')+'</div>'+
+        '<div class="bl-dm-text">'+(warn
+          ? 'Có một cửa sổ / tab Blue Laundry <b>bản cũ</b> đang mở song song. Hai cửa sổ cùng ghi dữ liệu sẽ làm <b>mất đơn</b>, nên cửa sổ này đã tạm khóa.<br><br>Hãy <b>tắt hết</b> các cửa sổ và tab Blue Laundry khác, rồi bấm nút dưới.'
+          : 'Để không bị mất đơn, mỗi máy chỉ dùng <b>1 cửa sổ</b> app. Cửa sổ này đã tạm khóa, dữ liệu vẫn an toàn.<br><br>Muốn dùng ở đây thì bấm nút dưới — cửa sổ kia sẽ tự khóa lại.')+'</div>'+
+        '<button type="button" class="bl-dm-btn" data-dormant-use>'+(warn?'Đã tắt cửa sổ kia — Tải lại':'Dùng ở cửa sổ này')+'</button></div>';
+      d.querySelector('button').onclick=reloadHere;
+      document.body.appendChild(d);
+    } catch(e){}
+  }
+  function goDormant(why){
+    if(dormant) return;
+    dormant=true; dormantWhy=why||'other';
+    try { clearTimeout(pushTimer); } catch(e){}
+    try { stopStream(); } catch(e){}
+    showDormant(dormantWhy);
+    if(dormantWhy==='foreign'){
+      try { reportIncident('twowin', { note:'Phát hiện app mở ở 2 cửa sổ trên cùng máy (có cửa sổ bản cũ) — đã khóa cửa sổ mới để bảo vệ dữ liệu' }); } catch(e){}
+    }
+    try { window.dispatchEvent(new CustomEvent('bl-dormant', {detail:dormantWhy})); } catch(e){}
+  }
+  window.__isDormant=function(){ return dormant; };
+  window.__winId=function(){ return WIN_ID; };
+  if(bc && !NOLOCK) bc.onmessage=function(ev){ var m=(ev&&ev.data)||{}; if(m.type==='claim' && newerThanMine(m)) goDormant('other'); };
+  window.addEventListener('storage', function(e){
+    if(!e || dormant || NOLOCK) return;
+    if(e.key===ACTIVE_KEY){
+      try { var r=JSON.parse(e.newValue||'null'); if(newerThanMine(r)) goDormant('other'); } catch(_){}
+      return;
+    }
+    if(e.key!==KEY) return;
+    /* Cửa sổ khác vừa ghi DỮ LIỆU CHÍNH trong lúc cửa sổ này đang được quyền ghi */
+    var w=null; try { w=LS.getItem(WRITER_KEY); } catch(_){}
+    if(w && w!==WIN_ID){
+      if(activeWinId()===WIN_ID && lastWritten!==null){
+        /* cửa sổ kia vừa bị khóa nhưng kịp ghi 1 lần → ghi lại bản của cửa sổ đang dùng */
+        var now=Date.now(); raceFix=raceFix.filter(function(t){ return now-t<30000; }); raceFix.push(now);
+        if(raceFix.length>3){ goDormant('foreign'); return; }
+        try { LS.setItem(WRITER_KEY, WIN_ID); LS.setItem(KEY, lastWritten); } catch(_){}
+      } else goDormant('other');
+      return;
+    }
+    goDormant('foreign');     // bản app cũ (không ghi dấu cửa sổ) đang ghi song song
+  });
+  /* Mở ngầm (tab khôi phục khi bật Chrome, chưa ai nhìn thấy) → chưa giành quyền; khi được mở ra xem thì tải lại rồi mới giành */
+  var startHidden=false;
+  try { startHidden=(document.visibilityState==='hidden'); } catch(e){}
+  if(NOLOCK) window.__showDormantDemo=function(why){ showDormant(why||'other'); };
+  else if(startHidden){ dormant=true; dormantWhy='other'; } else claimWindow();
+
 
   /* ===== BỘ NHỚ MÁY ĐẦY (trình duyệt chỉ cho khoảng 5 MB) =====
      Trước đây: bộ nhớ đầy → ghi lỗi → app IM LẶNG, đơn mới không lưu trên máy và KHÔNG gửi lên Firebase.
      Bây giờ: ghi không được → giữ bản mới nhất trong RAM, vẫn gửi lên Firebase từ bản này,
      và báo app hiện thanh đỏ. Thử "còn chỗ trống không" định kỳ để báo SẮP đầy trước khi đầy thật. */
   var memMain=null, storageLow=false, lastProbe=0, fullSince=0;
+  /* ===== SỐ PHIÊN BẢN DỮ LIỆU (03/12/2026) =====
+     Mỗi lần nhận bản mới từ Firebase → tăng 1 và ghi kèm vào dữ liệu. Giao diện lưu lại luôn kèm số phiên bản nó đang hiển thị.
+     Lệnh lưu mang số CŨ hơn = trạng thái cũ chưa kịp cập nhật → bỏ qua, KHÔNG được ghi đè bản mới (trước đây đè xong
+     lần gửi sau thành lệnh XÓA đơn / đảo ngược "đã trả đồ, đã thu tiền" trên Firebase). */
+  var dataVer=0;
+  try { var _bv=JSON.parse(LS.getItem(KEY)||'null'); dataVer=(_bv && _bv.__v)||0; } catch(e){ dataVer=0; }
+  window.__staleSaves=0;
+  window.__dataVer=function(){ return dataVer; };
   function readMain(){ if(memMain!==null) return memMain; try { return LS.getItem(KEY); } catch(e){ return null; } }
   function writeMain(v){
+    if(dormant) return false;                 // cửa sổ đã khóa: không ghi gì nữa
+    lastWritten=v;
     try {
+      try { LS.setItem(WRITER_KEY, WIN_ID); } catch(_){}
       LS.setItem(KEY, v);
       if(memMain!==null){ memMain=null; fullSince=0; probeHeadroom(true); }
       return true;
@@ -581,6 +682,29 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
     return null;
   }
 
+  /* ===== CHỐT AN TOÀN: KHÔNG BAO GIỜ XÓA MẤT DẤU VẾT TRÊN FIREBASE (03/12/2026) =====
+     App không có thao tác nào "xóa hẳn" dữ liệu: đơn chỉ CHUYỂN sang Đã trả / Đã hủy; sổ thu, đơn đã xong, đơn hủy, biên bản
+     ca chỉ rời dữ liệu hằng ngày khi App Quản lý chuyển vào KHO LƯU TRỮ. Mọi lệnh xóa khác (cửa sổ cũ, dữ liệu máy bị đè,
+     lỗi đồng bộ...) đều bị CHẶN — không gửi lên Firebase. */
+  var ALLOW_KEY='laundry-allow-del';
+  var allowDel={};
+  try { allowDel=JSON.parse(LS.getItem(ALLOW_KEY)||'{}')||{}; } catch(e){ allowDel={}; }
+  function saveAllow(){ try { if(Object.keys(allowDel).length) LS.setItem(ALLOW_KEY, JSON.stringify(allowDel)); else LS.removeItem(ALLOW_KEY); } catch(e){} }
+  (function(){ var now=Date.now(), ch=false; Object.keys(allowDel).forEach(function(k){ if(now-(allowDel[k]||0)>7*86400e3){ delete allowDel[k]; ch=true; } }); if(ch) saveAllow(); })();
+  function delAllowed(col, k, recs){
+    if(col==='orders') return !!(recs && ((recs.completed && recs.completed[k]) || (recs.cancelled && recs.cancelled[k])));
+    return !!allowDel[col+'/'+k];
+  }
+  /* App Quản lý gọi TRƯỚC khi bỏ các bản ghi đã vào kho lưu trữ khỏi dữ liệu hằng ngày */
+  window.__allowArchiveDelete=function(by){
+    var now=Date.now();
+    ['completed','cancelled','payLog','shifts'].forEach(function(col){
+      ((by && by[col]) || []).forEach(function(it){ var k=keyOf(it,col); if(k) allowDel[col+'/'+k]=now; });
+    });
+    saveAllow();
+  };
+  window.__blockedDeletes=0;
+
   /* blob (app) -> bản ghi theo khóa (Firebase) */
   function toRecords(blob){
     var recs={settings:blob.settings||null, counter:blob.counter||null};
@@ -599,8 +723,11 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
   function fromRecords(recs){
     function list(col){ var m=recs[col]||{}; return Object.keys(m).map(function(k){return m[k];}).filter(Boolean); }
     var byNewest=function(a,b){ return (b.createdAt||b.at||b.end||0)-(a.createdAt||a.at||a.end||0); };
+    var doneIds={};
+    Object.keys(recs.completed||{}).forEach(function(k){ doneIds[k]=1; });
+    Object.keys(recs.cancelled||{}).forEach(function(k){ doneIds[k]=1; });
     return {
-      orders: list('orders').sort(byNewest),
+      orders: list('orders').filter(function(o){ return !doneIds[keyOf(o,'orders')]; }).sort(byNewest),
       completed: list('completed').sort(function(a,b){return (b.finishedAt||0)-(a.finishedAt||0);}),
       cancelled: list('cancelled').sort(function(a,b){return (b.cancelledAt||0)-(a.cancelledAt||0);}),
       payLog: list('payLog').sort(function(a,b){return (a.at||0)-(b.at||0);}),
@@ -619,7 +746,9 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
         if(!same(o[k], w[k])){ patch[col+'/'+k]=w[k]; n++; }
       });
       Object.keys(o).forEach(function(k){
-        if(!(k in w)){ patch[col+'/'+k]=null; n++; }   // bản ghi đã chuyển đi/bị xóa
+        if(k in w) return;
+        if(delAllowed(col, k, newR)){ patch[col+'/'+k]=null; n++; }   // đơn đã chuyển sang Đã trả / Đã hủy, hoặc vừa vào kho lưu trữ
+        else window.__blockedDeletes++;                                 // CHẶN: xóa không dấu vết
       });
     });
     if(newR.settings && !same(oldR&&oldR.settings, newR.settings)){
@@ -673,8 +802,8 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
   }
   var lastStrs=null;
   try { var _b2=LS.getItem(KEY); lastStrs=_b2?strsOf(JSON.parse(_b2)):null; } catch(e){ lastStrs=null; }
-  function markQuick(v){
-    var nb; try { nb=JSON.parse(v); } catch(e){ return; }
+  function markQuick(v, parsed){
+    var nb=parsed; if(!nb){ try { nb=JSON.parse(v); } catch(e){ return; } }
     var now=strsOf(nb);
     if(lastStrs && (firstSyncDone || bootRecs)){
       var added=false;
@@ -685,20 +814,73 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
     lastStrs=now;
   }
 
+  /* ===== GHÉP LẦN LƯU "TRỄ" CỦA GIAO DIỆN (03/12/2026) =====
+     Giao diện lưu một trạng thái CŨ (chưa kịp nhận bản mới từ Firebase) → không ghi đè. Chỉ lấy đúng phần người dùng
+     vừa thao tác (so với bản gốc mà giao diện đang dựa vào) rồi ghép vào bản mới nhất, báo giao diện cập nhật. */
+  var verBase={};
+  window.__rebasedSaves=0;
+  function rememberBase(v){
+    if(!lastStrs) return;
+    verBase[v]=lastStrs;
+    var ks=Object.keys(verBase).map(Number).sort(function(a,b){ return a-b; });
+    while(ks.length>4) delete verBase[ks.shift()];
+  }
+  function sendCloudsync(str){ try { window.dispatchEvent(new CustomEvent('cloudsync',{detail:str})); } catch(e){} }
+  function rebaseStale(nb){
+    window.__staleSaves++;
+    var cur=localBlob(); if(!cur) return;
+    var base=verBase[nb.__v||0];
+    var mine=strsOf(nb), changed=[];
+    if(base){
+      Object.keys(mine).forEach(function(k){ if(mine[k]!==base[k]) changed.push(k); });
+      Object.keys(base).forEach(function(k){ if(!(k in mine)) changed.push(k); });
+    }
+    if(!changed.length){ sendCloudsync(readMain()); return; }      // không có thao tác mới: chỉ cần giao diện bắt kịp bản mới
+    var recs=toRecords(cur), mr=toRecords(nb);
+    changed.forEach(function(k){
+      if(k==='settings'){
+        var ns=nb.settings, cs=recs.settings;
+        if(ns && (!cs || (ns.updatedAt||0) >= (cs.updatedAt||0))) recs.settings=ns;
+        return;
+      }
+      if(k==='counter'){ var c=Math.max(recs.counter||0, nb.counter||0); recs.counter=c||null; return; }
+      var i=k.indexOf('/'); if(i<1) return;
+      var col=k.slice(0,i), id=k.slice(i+1); if(COLS.indexOf(col)<0) return;
+      recs[col]=recs[col]||{};
+      var v=(mr[col]||{})[id];
+      if(v===undefined) delete recs[col][id]; else recs[col][id]=v;
+    });
+    var blob=fromRecords(recs);
+    if(blob.settings===undefined) delete blob.settings;
+    if(blob.counter===undefined) delete blob.counter;
+    var out=Object.assign({}, cur, blob);
+    out.__v=dataVer;
+    var str=JSON.stringify(out);
+    writeMain(str); try{ markQuick(str, out); }catch(e){}
+    schedulePush();
+    window.__rebasedSaves++;
+    sendCloudsync(str);
+  }
+
   window.storage = {
     get: function(k){ var v=null; try { v=(k===KEY)?readMain():LS.getItem(k); } catch(e){} return Promise.resolve(v?{value:v}:null); },
     set: function(k,v){
-      if(k===KEY){ writeMain(v); try{ markQuick(v); }catch(e){} schedulePush(); }   // đầy bộ nhớ vẫn gửi lên được
+      if(dormant) return Promise.resolve({key:k});     // cửa sổ đã khóa: không ghi gì
+      if(k===KEY){
+        var nb=null; try { nb=JSON.parse(v); } catch(e){ nb=null; }
+        if(nb && (nb.__v||0) < dataVer){ rebaseStale(nb); return Promise.resolve({key:k, stale:true}); }   // trạng thái cũ → ghép, không đè
+        writeMain(v); try{ markQuick(v, nb); }catch(e){} schedulePush();    // đầy bộ nhớ vẫn gửi lên được
+      }
       else { try { LS.setItem(k,v); } catch(e){} }
       return Promise.resolve({key:k});
     },
-    "delete": function(k){ LS.removeItem(k); return Promise.resolve({key:k}); },
+    "delete": function(k){ if(!dormant) LS.removeItem(k); return Promise.resolve({key:k}); },
     list: function(){ return Promise.resolve({keys:Object.keys(localStorage)}); }
   };
 
   var pushTimer=null, pushing=false;
   function schedulePush(){
-    if(!cfg.url || !firstSyncDone) return;
+    if(!cfg.url || !firstSyncDone || dormant) return;
     clearTimeout(pushTimer);
     pushTimer=setTimeout(function(){ pushLocal(); }, 700);
   }
@@ -710,9 +892,10 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
   }
 
   function pushLocal(){
-    if(pushing || !cfg.url) return Promise.resolve();
+    if(pushing || !cfg.url || dormant) return Promise.resolve();
     var blob=localBlob(); if(!blob) return Promise.resolve();
     var recs=toRecords(blob);
+    var before=syncedRecs;
     var patch=diffPatch(syncedRecs, recs);
     if(!patch){ syncedRecs=recs; if(Object.keys(outbox).length){ outbox={}; saveOutbox(); } return Promise.resolve(); }
     var addedOb=false;
@@ -730,7 +913,11 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
             : (r.status===400) ? 'rules_error' : 'error';
           return false;   // giữ nguyên dữ liệu máy, sẽ thử lại chu kỳ sau
         }
+        try { treeApplyOwn(patch, before); } catch(e){}
         syncedRecs=recs;              // chỉ đánh dấu đã đồng bộ khi server nhận thật
+        var usedAllow=false;
+        Object.keys(patch).forEach(function(k){ if(patch[k]===null && allowDel[k]){ delete allowDel[k]; usedAllow=true; } });
+        if(usedAllow) saveAllow();
         resetOutbox();
         window.__syncStatus='ok';
         return true;
@@ -738,9 +925,74 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
     }).catch(function(){ pushing=false; window.__syncStatus='error'; netFail(); return false; });
   }
 
+  /* ===== TỰ CỨU DỮ LIỆU BỊ XÓA NHẦM (03/12/2026) =====
+     Firebase THIẾU một đơn / lượt thu / biên bản gần đây (25 ngày) mà máy này đang giữ, và cũng không thấy nó ở Đã trả /
+     Đã hủy → nó đã bị xóa nhầm (vd. bởi cửa sổ cũ). Giữ lại trên máy, gửi lên lại, báo cho App Quản lý biết.
+     (Kho lưu trữ chỉ lấy dữ liệu cũ hơn 30 ngày → không bao giờ "cứu" nhầm thứ vừa được lưu trữ.) */
+  var RESCUE_MS=25*86400e3, rescuedAt={};
+  function recTime(col, it){
+    if(!it) return 0;
+    if(col==='orders') return it.createdAt||0;
+    if(col==='completed') return it.finishedAt||it.createdAt||0;
+    if(col==='cancelled') return it.cancelledAt||it.createdAt||0;
+    if(col==='payLog') return it.at||0;
+    return it.end||it.start||0;
+  }
+  function rescueLost(remote, localRecs){
+    var out=[], now=Date.now();
+    if(!localRecs) return out;
+    COLS.forEach(function(col){
+      var mine=localRecs[col]||{};
+      if(!remote[col]) remote[col]={};
+      var theirs=remote[col];
+      Object.keys(mine).forEach(function(k){
+        if(theirs[k]) return;
+        if(allowDel[col+'/'+k]) return;                                   // vừa chuyển vào kho lưu trữ
+        if(col==='orders' && ((remote.completed||{})[k] || (remote.cancelled||{})[k])) return;   // đã trả / đã hủy: có dấu vết
+        var t=recTime(col, mine[k]);
+        if(!t || now-t>RESCUE_MS) return;                                 // dữ liệu cũ: có thể đã vào kho lưu trữ
+        theirs[k]=mine[k]; out.push(col+'/'+k);
+      });
+    });
+    return out;
+  }
+  function vnd(n){ return String(Math.round(n||0)).replace(/\B(?=(\d{3})+(?!\d))/g,'.')+'đ'; }
+  function devName(){
+    var info=window.__deviceInfo||{};
+    if(info.mode==='manager') return 'App Quản lý';
+    return (info.kind==='pos'?'Máy POS':'Điện thoại')+(info.staff?' · '+info.staff:'');
+  }
+  function reportIncident(kind, extra){
+    var now=Date.now();
+    var rec={ id:kind.charAt(0)+now.toString(36)+Math.random().toString(36).slice(2,6), kind:kind, device:devName(),
+      staff:(window.__deviceInfo && window.__deviceInfo.staff) || null, from:now, sentAt:now };
+    if(extra) Object.keys(extra).forEach(function(k){ rec[k]=extra[k]; });
+    try { window.__reportOffline(rec); } catch(e){}
+  }
+  function reportRescue(keys, remote){
+    var now=Date.now(), fresh=keys.filter(function(k){ return !(rescuedAt[k] && now-rescuedAt[k]<10*60e3); });
+    keys.forEach(function(k){ rescuedAt[k]=now; });
+    if(!fresh.length) return;
+    var orders=0, pays=0, payTotal=0, lines=[];
+    fresh.forEach(function(k){
+      var i=k.indexOf('/'), col=k.slice(0,i), id=k.slice(i+1), it=(remote[col]||{})[id]||{};
+      if(col==='payLog'){ pays++; payTotal+=it.amount||0; lines.push('Khoản thu '+(it.code||'')+' · '+vnd(it.amount)); }
+      else if(col==='shifts'){ lines.push('Biên bản giao ca '+(it.from||'')); }
+      else { orders++; lines.push((it.customerName||'Đơn')+(it.code?' · '+it.code:'')+(col==='completed'?' (đã trả)':col==='cancelled'?' (đã hủy)':'')); }
+    });
+    reportIncident('restore', { orders:orders, payments:pays, payTotal:payTotal, lines:lines.slice(0,8),
+      note:'Tự khôi phục dữ liệu bị xóa nhầm trên Firebase' });
+  }
+
   function adoptRemote(remote){
-    var blob=fromRecords(remote);
     var local=localBlob()||{};
+    var mineRecs=null; try { mineRecs=toRecords(local); } catch(e){ mineRecs=null; }
+    var pendingBefore=Object.assign({}, outbox);
+    var rescued=[];
+    try { rescued=rescueLost(remote, mineRecs); } catch(e){ rescued=[]; }
+    var zombies=[];
+    try { Object.keys(remote.orders||{}).forEach(function(k){ if((remote.completed||{})[k] || (remote.cancelled||{})[k]) zombies.push(k); }); } catch(e){}
+    var blob=fromRecords(remote);
     /* Cài đặt: bên nào sửa sau cùng thì giữ bên đó */
     var localStamp=(local.settings && local.settings.updatedAt)||0;
     var remoteStamp=(blob.settings && blob.settings.updatedAt)||0;
@@ -748,14 +1000,30 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
     // giữ lại phần app cần nhưng không đồng bộ (ví dụ counter cũ)
     if(blob.settings===undefined) delete blob.settings;
     if(blob.counter===undefined) delete blob.counter;
-    var merged=JSON.stringify(Object.assign({}, local, blob));
+    var mObj=Object.assign({}, local, blob);
+    var curV=Math.max(dataVer, local.__v||0);
+    mObj.__v=curV;
+    var merged=JSON.stringify(mObj);
     if(merged!==readMain()){
+      rememberBase(curV);                    // bản gốc giao diện đang dựa vào → để ghép nếu nó lưu trễ
+      dataVer=curV+1;
+      mObj.__v=dataVer; merged=JSON.stringify(mObj);
       writeMain(merged);
       try { lastStrs=strsOf(JSON.parse(merged)); } catch(e){}
       window.dispatchEvent(new CustomEvent('cloudsync',{detail:merged}));
     }
     syncedRecs=toRecords(JSON.parse(merged));
+    /* đơn "ma" còn nằm ở Đang dùng trên Firebase → coi như Firebase còn giữ để lần gửi sau xóa nó đi (đã có dấu vết ở Đã trả/Đã hủy) */
+    zombies.forEach(function(k){ syncedRecs.orders=syncedRecs.orders||{}; syncedRecs.orders[k]=remote.orders[k]; });
+    var redo=rescued;
+    if(redo.length){
+      redo.forEach(function(k){ var i=k.indexOf('/'), col=k.slice(0,i), id=k.slice(i+1); if(syncedRecs[col]) delete syncedRecs[col][id]; if(!outbox[k]) outbox[k]=Date.now(); });
+      saveOutbox();
+    }
+    var lost=rescued.filter(function(k){ return !pendingBefore[k]; });     // chỉ báo thứ ĐÃ GỬI rồi mà Firebase làm mất
+    if(lost.length){ try { reportRescue(lost, remote); } catch(e){} }
     if(Object.keys(outbox).length) resetOutbox();
+    if(redo.length || zombies.length) schedulePush();
   }
 
   function normalizeRemote(raw){
@@ -791,7 +1059,11 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
       var rv=remote&&remote[col]?remote[col][id]:undefined;
       if(v===undefined && rv===undefined) return;
       if(v!==undefined && rv!==undefined && same(v,rv)) return;
-      patch[k]=(v===undefined)?null:v; n++;
+      if(v===undefined){
+        if(!delAllowed(col, id, mine)){ window.__blockedDeletes++; return; }   // CHẶN: xóa không dấu vết
+        patch[k]=null; n++; return;
+      }
+      patch[k]=v; n++;
     });
     return n?patch:null;
   }
@@ -866,12 +1138,30 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
     if(val===null || val===undefined) delete o[ks[ks.length-1]];
     else o[ks[ks.length-1]] = JSON.parse(JSON.stringify(val));
   }
+  /* Firebase đã NHẬN phần vừa gửi → ghi luôn vào cây đang nghe (nếu cây chưa thấy thay đổi nào mới hơn ở bản ghi đó).
+     Nhờ vậy kết nối nghe có đơ thì cây vẫn có đơn máy này vừa gửi — không bao giờ "nhận lại bản cũ" làm mất đơn. */
+  function treeApplyOwn(patch, before){
+    if(!streamTree || typeof streamTree!=='object') return;
+    Object.keys(patch).forEach(function(k){
+      var tv, ov;
+      if(k==='settings'||k==='counter'){ tv=streamTree[k]; ov=before?before[k]:undefined; }
+      else {
+        var i=k.indexOf('/'); if(i<1) return;
+        var col=k.slice(0,i), id=k.slice(i+1);
+        tv=streamTree[col]?streamTree[col][id]:undefined;
+        ov=before&&before[col]?before[col][id]:undefined;
+      }
+      if(same(tv, patch[k])) return;            // cây đã có rồi
+      if(!same(tv, ov)) return;                 // cây đã có bản mới hơn từ máy khác → để nguyên
+      treeSet(k, patch[k]);
+    });
+  }
   function stopStream(){
     if(stream){ try{ stream.close(); }catch(e){} }
     stream=null; streamLive=false; window.__syncStats.streaming=false;
   }
   function startStream(){
-    if(typeof window.EventSource!=='function' || !cfg.url || streamFails>=5) return;
+    if(typeof window.EventSource!=='function' || !cfg.url || streamFails>=5 || dormant) return;
     ensureToken().then(function(tok){
       if(cfg.refreshToken && !tok) return;
       stopStream(); streamToken=tok;
@@ -905,9 +1195,23 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
     /* thử nhiều lần không được (mất mạng lâu) → 5 phút sau thử lại, không đứng mãi ở chế độ tải toàn bộ */
     if(streamFails>=5){ if(!streamGaveUpAt) streamGaveUpAt=Date.now(); else if(Date.now()-streamGaveUpAt>300000){ streamFails=0; streamGaveUpAt=0; } }
   }, 15000);
+  var streamRestartAt=0;
+  window.__streamRestarts=0;
   function remoteSnapshot(tok){
+    /* Cây dữ liệu đang nghe chỉ dùng khi còn "tươi": có tín hiệu trong 45 giây qua (Firebase gửi "keep-alive" ~30 giây/lần)
+       và không có lỗi mạng nào sau lần nhận cuối. Mạng chập chờn: kết nối nghe có thể ĐƠ mà không báo lỗi → cây dừng ở
+       bản cũ → app nhận bản cũ, tưởng đơn vừa tạo / vừa trả đồ đã bị xóa (sự cố ct3, 02/12/2026). */
+    var now=Date.now();
     if(streamLive && streamTree!==null){
-      return Promise.resolve(JSON.parse(JSON.stringify(streamTree)));   // không tốn mạng
+      var fresh=(now-streamLastEvent)<45000 && !((window.__netFailAt||0) > streamLastEvent);
+      if(fresh) return Promise.resolve(JSON.parse(JSON.stringify(streamTree)));   // không tốn mạng
+      if(now-streamRestartAt>20000){                                           // nghi đơ → mở lại, chờ bản đầy đủ mới
+        streamRestartAt=now; window.__streamRestarts++;
+        stopStream(); setTimeout(startStream, 200);
+        return Promise.resolve(undefined);
+      }
+    } else if(streamRestartAt && now-streamRestartAt<12000 && !streamFails){
+      return Promise.resolve(undefined);     // đang mở lại kết nối nghe: chờ bản đầy đủ từ đó (đỡ tải 2 lần)
     }
     window.__syncStats.fullGets++;
     return fetch(urlFor('', tok)).then(function(r){
@@ -918,7 +1222,7 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
   }
 
   function sync(){
-    if(!cfg.url) return;
+    if(!cfg.url || dormant) return;
     /* THỨ TỰ QUAN TRỌNG: đẩy thay đổi của mình LÊN TRƯỚC, rồi mới tải bản mới nhất về.
        Làm ngược lại sẽ khiến thứ vừa gõ bị bản cũ trên mạng đè lại. */
     var pushFirst = firstSyncDone ? pushLocal() : Promise.resolve();
@@ -1017,12 +1321,12 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
      1 phút/lần + ngay khi đăng nhập, giao ca, mở lại app, có mạng lại. KHÔNG dùng để báo động khi máy im lặng
      (tiệm có lúc rất lâu mới có khách); App Quản lý chỉ nhận báo cáo SAU khi máy có mạng lại và đã gửi bù. */
   function heartbeat(){
-    if(!cfg.url || !firstSyncDone) return Promise.resolve(false);
+    if(!cfg.url || !firstSyncDone || dormant) return Promise.resolve(false);
     var info=window.__deviceInfo; if(!info || !info.id) return Promise.resolve(false);
     var id=String(info.id).replace(/[.#$\[\]\/]/g,'_');
     var rec={ tag:info.tag||'', mode:info.mode||'', kind:info.kind||'', staff:info.staff||null, onShift:!!info.onShift,
       visible:(typeof document==='undefined' || document.visibilityState!=='hidden'),
-      lastSeen:Date.now(), pending:Object.keys(outbox).length };
+      lastSeen:Date.now(), pending:Object.keys(outbox).length, ver:window.__appVersion||'' };
     try { var ss=window.__storageState(); rec.memUsed=ss.used; rec.memLow=!!ss.low; rec.memFull=!!ss.full; } catch(e){}
     var body={}; body['devices/'+id]=rec;
     return ensureToken().then(function(tok){
@@ -1064,9 +1368,17 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
   window.__getDevices=function(){ return window.__lastDevices || {}; };
   window.__syncConfigured=function(){ return !!cfg.url; };
   setInterval(heartbeat, 60000);
+  var hiddenAt=0;
   try { document.addEventListener('visibilitychange', function(){
+    var vis=document.visibilityState==='visible';
+    if(!vis){ hiddenAt=Date.now(); setTimeout(heartbeat, 200); return; }
+    var away=hiddenAt ? Date.now()-hiddenAt : (startHidden ? 1 : 0); hiddenAt=0; startHidden=false;
+    /* cửa sổ đã khóa mà người dùng quay lại (điện thoại đổi qua lại 2 app) → tải lại để dùng ở đây */
+    if(dormant){ if(dormantWhy==='other' && away>0) reloadHere(); return; }
+    /* vắng lâu (máy ngủ, đổi app) → kết nối nghe có thể đã cũ: tải bản đầy đủ 1 lần, không dùng cây dữ liệu cũ */
+    if(away>20000){ try { stopStream(); } catch(e){} }
     setTimeout(heartbeat, 200);
-    if(document.visibilityState==='visible') setTimeout(sync, 300);
+    setTimeout(sync, 300);
   }); } catch(e){}
 
   setInterval(sync, 5000);
@@ -1807,8 +2119,16 @@ const lineTotal = i => lineBase(i) - lineDiscount(i);
 /* ===== Gửi thông báo Telegram =====
    Gọi thẳng Telegram Bot API từ trình duyệt, không cần máy chủ.
    Thất bại (mất mạng, sai mã) thì bỏ qua im lặng — không được chặn thao tác bán hàng. */
+const isDormantWin = () => {
+  try {
+    return !!(window.__isDormant && window.__isDormant());
+  } catch {
+    return false;
+  }
+};
 function sendNotify(settings, kind, text) {
   try {
+    if (isDormantWin()) return; // cửa sổ đã khóa: cửa sổ đang dùng mới được báo
     const n = settings && settings.notify;
     if (!n || !n.enabled || !n.botToken || !n.chatId) return;
     const map = {
@@ -1959,6 +2279,9 @@ function mergeArchive(hot, arch) {
     out[c] = [...(hot[c] || []), ...extra];
   });
   out.shifts = [...out.shifts].sort((a, b) => (b.end || 0) - (a.end || 0));
+  out.payLog = [...out.payLog].sort((a, b) => (a.at || 0) - (b.at || 0));
+  out.completed = [...out.completed].sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0));
+  out.cancelled = [...out.cancelled].sort((a, b) => (b.cancelledAt || 0) - (a.cancelledAt || 0));
   return out;
 }
 const STORAGE_KEY = "laundry-slots-demo-v1";
@@ -2282,6 +2605,9 @@ function NhanDoApp() {
     return true;
   };
   const [shifts, setShifts] = useState([]);
+  /* Số phiên bản dữ liệu (do bộ đồng bộ đánh số mỗi lần nhận bản mới từ Firebase) — lưu kèm để bộ đồng bộ nhận ra
+     lần lưu nào là của trạng thái CŨ (giao diện chưa kịp cập nhật) mà ghép đúng, không đè ngược bản mới */
+  const [dataVer, setDataVer] = useState(0);
   const [staff, setStaff] = useState(null);
   const [shiftStart, setShiftStart] = useState(null);
   const lastStaffRef = useRef(null); // người vừa bấm Đăng xuất (chưa giao ca): đăng nhập lại thì tiếp tục đúng ca của họ
@@ -2450,6 +2776,7 @@ function NhanDoApp() {
     const h = e => {
       try {
         const d = JSON.parse(e.detail);
+        setDataVer(d.__v || 0);
         setOrders(d.orders || []);
         setCancelled(d.cancelled || []);
         setCompleted(d.completed || []);
@@ -2471,6 +2798,7 @@ function NhanDoApp() {
         const res = await window.storage.get(STORAGE_KEY);
         if (res && res.value) {
           const d = JSON.parse(res.value);
+          setDataVer(d.__v || 0);
           setOrders(d.orders || initialOrders());
           setCancelled(d.cancelled || []);
           setCompleted(d.completed || []);
@@ -2533,11 +2861,59 @@ function NhanDoApp() {
           payLog,
           shifts,
           settings,
-          counter: counterRef.current
+          counter: counterRef.current,
+          __v: dataVer
         }));
       } catch {/* demo */}
     })();
-  }, [orders, cancelled, completed, payLog, shifts, settings, loaded]);
+  }, [orders, cancelled, completed, payLog, shifts, settings, loaded, dataVer]);
+
+  /* Logo bill quá nặng (vd. ảnh gốc ~2 MB tải lên trước đây) → nén lại MỘT lần (576 chấm ngang, in vẫn y như cũ).
+     Chỉ làm khi máy vừa đồng bộ xong với Firebase (cài đặt đang là bản mới nhất) → không bao giờ đè cài đặt cũ lên mạng. */
+  const logoFixRef = useRef(false);
+  useEffect(() => {
+    if (!loaded || logoFixRef.current) return;
+    const blocks = settings.receipt && settings.receipt.blocks || [];
+    const big = blocks.filter(b => b.type === "logo" && b.src && b.src.length > LOGO_MAX_CHARS * 1.5);
+    if (!big.length) return;
+    const t0 = Date.now();
+    const timer = setInterval(() => {
+      let synced = true;
+      try {
+        const configured = !!(window.__syncConfigured && window.__syncConfigured());
+        synced = !configured || (window.__syncLastOk || 0) > t0 && window.__syncStatus === "ok";
+      } catch {
+        synced = false;
+      }
+      if (!synced || isDormantWin()) return;
+      clearInterval(timer);
+      logoFixRef.current = true;
+      big.forEach(b => {
+        trimLogo(b.src).then(t => {
+          if (!t || t.length > b.src.length * 0.7) return;
+          const info = LOGO_DONE.get(b.src);
+          const ratio = info && info.ratio || 1;
+          setSettings(cur => {
+            const bs = cur.receipt && cur.receipt.blocks || [];
+            if (!bs.some(x => x.id === b.id && x.src === b.src)) return cur; // máy khác vừa đổi logo → thôi
+            return {
+              ...cur,
+              updatedAt: Date.now(),
+              receipt: {
+                ...cur.receipt,
+                blocks: bs.map(x => x.id === b.id && x.src === b.src ? {
+                  ...x,
+                  src: t,
+                  width: Math.max(15, Math.min(100, Math.round((x.width || 55) * ratio)))
+                } : x)
+              }
+            };
+          });
+        });
+      });
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [loaded, settings]);
 
   /* Phiên đăng nhập lưu riêng từng thiết bị (không lên cloud) */
   useEffect(() => {
@@ -3320,7 +3696,14 @@ function NhanDoApp() {
           return; // KHÔNG xóa gì khỏi dữ liệu hằng ngày
         }
       }
-      /* Firebase đã nhận đủ → mới bỏ khỏi dữ liệu hằng ngày (các máy khác tự gọn theo khi đồng bộ) */
+      /* Firebase đã nhận đủ → mới bỏ khỏi dữ liệu hằng ngày (các máy khác tự gọn theo khi đồng bộ).
+         Báo bộ đồng bộ: đây là xóa CÓ CHỦ ĐÍCH (đã vào kho) — mọi lệnh xóa khác đều bị chặn. */
+      if (window.__allowArchiveDelete) window.__allowArchiveDelete({
+        completed: oldDone,
+        cancelled: oldCan,
+        payLog: oldPay,
+        shifts: oldShifts
+      });
       const payIds = new Set(oldPay.map(e => e));
       const shiftSet = new Set(oldShifts);
       setCompleted(c => c.filter(o => !ids.has(o.id)));
@@ -4184,8 +4567,9 @@ function ShiftOrderRow({
   }, /*#__PURE__*/React.createElement("span", null, "Tổng đơn"), /*#__PURE__*/React.createElement("span", null, fmt(o.total))), o.phone && /*#__PURE__*/React.createElement("div", {
     className: "text-slate-500"
   }, "SĐT: ", o.phone), /*#__PURE__*/React.createElement("div", {
-    className: "text-slate-500"
-  }, "Nhận lúc ", timeStr(o.createdAt), " · NV ", o.staff), onOpen && /*#__PURE__*/React.createElement("button", {
+    className: "text-slate-500",
+    "data-order-received": true
+  }, "Nhận lúc ", timeStr(o.createdAt), " ngày ", dateStr(o.createdAt), " · NV ", o.staff || "?"), onOpen && /*#__PURE__*/React.createElement("button", {
     onClick: () => onOpen(o),
     className: "mt-1 text-cyan-700 font-bold underline"
   }, "Mở đơn này")));
@@ -4524,7 +4908,7 @@ function ShiftMenu({
   }, "Chưa thu tiền đơn nào trong ca") : paidList.map(x => /*#__PURE__*/React.createElement(ShiftOrderRow, {
     key: x.key,
     o: x.order,
-    sub: `${timeStr(x.last)} · ${methodLabel(x.methods)}${isActive(x.order) ? " · còn ở máy" : " · đã trả đồ"}`,
+    sub: `${timeStr(x.last)} ${dateStr(x.last)} · ${methodLabel(x.methods)}${isActive(x.order) ? " · còn ở máy" : " · đã trả đồ"}`,
     amount: (x.amount < 0 ? "−" : "") + fmt(Math.abs(x.amount)),
     amountClass: x.amount < 0 ? "text-amber-600" : "text-emerald-700",
     onOpen: isActive(x.order) ? onOpenOrder : null
@@ -4542,7 +4926,7 @@ function ShiftMenu({
   }, "Chưa trả đồ đơn nào trong ca") : returned.map(o => /*#__PURE__*/React.createElement(ShiftOrderRow, {
     key: o.id,
     o: o,
-    sub: `trả lúc ${timeStr(o.finishedAt)}${o.finishedBy ? " · " + o.finishedBy : ""}`,
+    sub: `trả lúc ${timeStr(o.finishedAt)} ${dateStr(o.finishedAt)}${o.finishedBy ? " · " + o.finishedBy : ""}`,
     amount: fmt(o.total)
   })))), /*#__PURE__*/React.createElement("div", {
     className: "p-3 pt-0 safe-bottom"
@@ -5154,7 +5538,7 @@ function SlotDetailModal({
   }, "✎ Đơn đã được chỉnh sửa lúc ", new Date(order.editedAt).toLocaleTimeString("vi-VN", {
     hour: "2-digit",
     minute: "2-digit"
-  }))), /*#__PURE__*/React.createElement("div", {
+  }), " · ", dateStr(order.editedAt))), /*#__PURE__*/React.createElement("div", {
     className: "p-4 pt-0 space-y-2"
   }, weigh && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
     onClick: () => onEdit(order),
@@ -6216,7 +6600,7 @@ function useOfflineReport({
     settings
   };
   useEffect(() => {
-    if (!s.configured) return;
+    if (!s.configured || isDormantWin()) return;
     let ep = null;
     try {
       ep = JSON.parse(localStorage.getItem(EP_KEY) || "null");
@@ -6534,18 +6918,31 @@ function NetIncidents({
     "data-net-incidents": true
   }, show.map(r => /*#__PURE__*/React.createElement("div", {
     key: r.key,
-    className: "rounded-2xl border border-sky-200 bg-white p-3.5 flex gap-3 shadow-sm fade-up"
+    "data-incident": r.kind || "net",
+    className: `rounded-2xl border bg-white p-3.5 flex gap-3 shadow-sm fade-up ${r.kind === "twowin" ? "border-rose-200" : r.kind === "restore" ? "border-emerald-200" : "border-sky-200"}`
   }, /*#__PURE__*/React.createElement("span", {
-    className: "w-9 h-9 rounded-full bg-sky-100 text-sky-600 flex items-center justify-center shrink-0"
-  }, /*#__PURE__*/React.createElement(Globe, {
+    className: `w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${r.kind === "twowin" ? "bg-rose-100 text-rose-600" : r.kind === "restore" ? "bg-emerald-100 text-emerald-600" : "bg-sky-100 text-sky-600"}`
+  }, r.kind === "twowin" ? /*#__PURE__*/React.createElement(AlertTriangle, {
+    size: 18
+  }) : r.kind === "restore" ? /*#__PURE__*/React.createElement(RotateCcw, {
+    size: 18
+  }) : /*#__PURE__*/React.createElement(Globe, {
     size: 18
   })), /*#__PURE__*/React.createElement("div", {
     className: "flex-1 min-w-0"
-  }, /*#__PURE__*/React.createElement("div", {
+  }, r.kind === "restore" ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    className: "font-extrabold text-sm text-slate-800 leading-snug"
+  }, r.device, " đã tự khôi phục dữ liệu bị xóa nhầm"), /*#__PURE__*/React.createElement("div", {
+    className: "text-xs text-slate-600 mt-0.5 leading-snug"
+  }, "Gửi lại lên Firebase ", /*#__PURE__*/React.createElement("b", null, r.orders || 0, " đơn"), r.payments ? /*#__PURE__*/React.createElement(React.Fragment, null, " · ", /*#__PURE__*/React.createElement("b", null, r.payments, " khoản thu ", fmt(r.payTotal || 0))) : null, " lúc ", timeStr(r.sentAt), " ", dateStr(r.sentAt), ". Không mất gì.")) : r.kind === "twowin" ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    className: "font-extrabold text-sm text-slate-800 leading-snug"
+  }, r.device, ": app đang mở ở 2 cửa sổ"), /*#__PURE__*/React.createElement("div", {
+    className: "text-xs text-slate-600 mt-0.5 leading-snug"
+  }, "Phát hiện lúc ", timeStr(r.sentAt), " ", dateStr(r.sentAt), " — đã khóa 1 cửa sổ để không mất đơn. Nhắc nhân viên ", /*#__PURE__*/React.createElement("b", null, "tắt bớt cửa sổ / tab Blue Laundry"), " trên máy đó.")) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     className: "font-extrabold text-sm text-slate-800 leading-snug"
   }, r.device, " mất mạng ", timeStr(r.from), " – ", timeStr(r.sentAt)), /*#__PURE__*/React.createElement("div", {
     className: "text-xs text-slate-600 mt-0.5 leading-snug"
-  }, "Đã gửi bù ", /*#__PURE__*/React.createElement("b", null, r.orders || 0, " đơn"), r.payments ? /*#__PURE__*/React.createElement(React.Fragment, null, " · ", /*#__PURE__*/React.createElement("b", null, r.payments, " khoản thu ", fmt(r.payTotal || 0))) : null, " lúc ", timeStr(r.sentAt), " ", dateStr(r.sentAt), ". Doanh thu đã cập nhật đủ."), r.lines && r.lines.length > 0 && /*#__PURE__*/React.createElement("div", {
+  }, "Đã gửi bù ", /*#__PURE__*/React.createElement("b", null, r.orders || 0, " đơn"), r.payments ? /*#__PURE__*/React.createElement(React.Fragment, null, " · ", /*#__PURE__*/React.createElement("b", null, r.payments, " khoản thu ", fmt(r.payTotal || 0))) : null, " lúc ", timeStr(r.sentAt), " ", dateStr(r.sentAt), ". Doanh thu đã cập nhật đủ.")), r.lines && r.lines.length > 0 && /*#__PURE__*/React.createElement("div", {
     className: "mt-1.5 text-[11px] text-slate-400 space-y-0.5"
   }, r.lines.slice(0, 4).map((l, i) => /*#__PURE__*/React.createElement("div", {
     key: i,
@@ -6575,7 +6972,7 @@ function NetlogList({
     className: "text-slate-400 shrink-0"
   }, dateStr(r.sentAt))), /*#__PURE__*/React.createElement("div", {
     className: "text-slate-500"
-  }, timeStr(r.from), " – ", timeStr(r.sentAt), " · gửi bù ", r.orders || 0, " đơn", r.payments ? ` · ${fmt(r.payTotal || 0)}` : ""))));
+  }, r.kind === "restore" ? `${timeStr(r.sentAt)} · tự khôi phục ${r.orders || 0} đơn${r.payments ? ` · ${r.payments} khoản thu ${fmt(r.payTotal || 0)}` : ""}` : r.kind === "twowin" ? `${timeStr(r.sentAt)} · app mở ở 2 cửa sổ — đã khóa 1 cửa sổ` : `${timeStr(r.from)} – ${timeStr(r.sentAt)} · gửi bù ${r.orders || 0} đơn${r.payments ? ` · ${fmt(r.payTotal || 0)}` : ""}`))));
 }
 function DeviceList({
   list
@@ -6601,6 +6998,10 @@ function DeviceList({
     }, d.memFull ? "bộ nhớ ĐẦY" : "bộ nhớ sắp đầy"), !d.memFull && !d.memLow && d.memUsed > 0 && /*#__PURE__*/React.createElement("span", {
       className: "shrink-0 text-slate-300"
     }, fmtBytes(d.memUsed)), /*#__PURE__*/React.createElement("span", {
+      "data-device-ver": true,
+      className: `shrink-0 px-1.5 py-px rounded-full font-bold ${d.ver && d.ver === APP_VERSION ? "bg-emerald-50 text-emerald-600" : "bg-amber-100 text-amber-700"}`,
+      title: d.ver ? "Phiên bản " + d.ver : "Bản cũ — chưa báo phiên bản"
+    }, d.ver ? (d.ver.split("·").pop() || d.ver).trim() : "bản cũ"), /*#__PURE__*/React.createElement("span", {
       className: "shrink-0 text-slate-400"
     }, live ? "đang mở app" : `lần cuối ${timeStr(d.lastSeen)}`));
   }));
@@ -7222,6 +7623,7 @@ function HandoverModal({
    Cắt bỏ phần trắng thừa (giữ 2px), thu về tối đa 576px ngang (đúng 80mm của máy in nhiệt), nền trắng.
    Kết quả nhớ trong bộ nhớ; ảnh gốc trong Cài đặt không bị đổi. Lỗi → dùng nguyên ảnh cũ. */
 const LOGO_JOBS = new Map(); // ảnh gốc → Promise
+const LOGO_MAX_CHARS = 180000; // logo bill tối đa ~180 KB (ảnh in nhiệt 80mm chỉ cần 576 chấm ngang)
 const LOGO_DONE = new Map(); // ảnh gốc → { src: ảnh đã cắt, ratio: phần hình / bề ngang ảnh gốc }
 function trimLogo(src, maxW = 576) {
   if (!src || typeof document === "undefined" || typeof Image === "undefined") return Promise.resolve(null);
@@ -7286,16 +7688,29 @@ function trimLogo(src, maxW = 576) {
             ch = bottom - top + 1;
           ratio = cw / W; // giữ logo in ra đúng cỡ cũ, chỉ bỏ phần trắng
           const sc = Math.min(1, maxW / cw);
-          if (k === 1 && sc === 1 && cw >= W - 4 && ch >= H - 4) return fin(src); // đã sát viền, không cần đổi
-          const o = document.createElement("canvas");
-          o.width = Math.max(1, Math.round(cw * sc));
-          o.height = Math.max(1, Math.round(ch * sc));
-          const oc = o.getContext("2d");
-          oc.fillStyle = "#fff";
-          oc.fillRect(0, 0, o.width, o.height);
-          oc.imageSmoothingQuality = "high";
-          oc.drawImage(c, left, top, cw, ch, 0, 0, o.width, o.height);
-          fin(o.toDataURL("image/png"));
+          /* đã sát viền, đủ nhỏ VÀ nhẹ → giữ nguyên. Ảnh nặng (vd. logo 2 MB) luôn nén lại: dữ liệu mỗi máy nhẹ hẳn, lưu/đồng bộ nhanh */
+          if (k === 1 && sc === 1 && cw >= W - 4 && ch >= H - 4 && src.length <= LOGO_MAX_CHARS) return fin(src);
+          const enc = scale => {
+            const o = document.createElement("canvas");
+            o.width = Math.max(1, Math.round(cw * scale));
+            o.height = Math.max(1, Math.round(ch * scale));
+            const oc = o.getContext("2d");
+            oc.fillStyle = "#fff";
+            oc.fillRect(0, 0, o.width, o.height);
+            oc.imageSmoothingQuality = "high";
+            oc.drawImage(c, left, top, cw, ch, 0, 0, o.width, o.height);
+            const png = o.toDataURL("image/png");
+            let jpg = "";
+            try {
+              jpg = o.toDataURL("image/jpeg", 0.9);
+            } catch {
+              jpg = "";
+            }
+            return jpg && jpg.startsWith("data:image/jpeg") && jpg.length < png.length * 0.8 ? jpg : png; // chọn bản nhẹ hơn
+          };
+          let out = enc(sc);
+          if (out.length > LOGO_MAX_CHARS) out = enc(Math.min(sc, 384 / cw)); // vẫn nặng → thu về 384 chấm
+          fin(out.length < src.length ? out : src);
         } catch {
           fin(null);
         }
@@ -8499,10 +8914,12 @@ function MgrDashboard({
   }, /*#__PURE__*/React.createElement(Clock, {
     size: 15
   }), " Thu tiền gần nhất"), /*#__PURE__*/React.createElement("div", {
-    className: "space-y-2"
-  }, data.payLog.slice(-6).reverse().map((e, i) => /*#__PURE__*/React.createElement("div", {
-    key: i,
-    className: "flex items-center gap-2.5 text-sm"
+    className: "space-y-2",
+    "data-recent-pay": true
+  }, [...data.payLog].filter(e => e && e.at).sort((a, b) => b.at - a.at).slice(0, 6).map((e, i) => /*#__PURE__*/React.createElement("div", {
+    key: e.id || i,
+    "data-recent-row": e.code,
+    className: "flex items-center gap-2.5 text-sm fade-up"
   }, /*#__PURE__*/React.createElement("span", {
     className: `w-7 h-7 rounded-lg flex items-center justify-center shrink-0
                 ${e.amount < 0 ? "bg-amber-100 text-amber-700" : e.method === "cash" ? "bg-emerald-100 text-emerald-700" : "bg-cyan-100 text-cyan-700"}`
@@ -8516,7 +8933,7 @@ function MgrDashboard({
     className: "font-semibold"
   }, e.code), /*#__PURE__*/React.createElement("span", {
     className: "text-slate-400 text-xs"
-  }, e.amount < 0 ? "Hoàn tiền · " : "", "NV ", e.by, " · ", timeStr(e.at)), /*#__PURE__*/React.createElement("span", {
+  }, e.amount < 0 ? "Hoàn tiền · " : "", "NV ", e.by, " · ", timeStr(e.at), " ", dateStr(e.at)), /*#__PURE__*/React.createElement("span", {
     className: `ml-auto font-bold ${e.amount < 0 ? "text-amber-600" : ""}`
   }, e.amount < 0 ? "−" + fmt(-e.amount) : fmt(e.amount)))), data.payLog.length === 0 && /*#__PURE__*/React.createElement("div", {
     className: "text-sm text-slate-400 text-center py-4"
@@ -9366,7 +9783,7 @@ function MgrOrders({
     className: "px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold"
   }, "✎ Đã sửa ", o.editLog ? `(${o.editLog.length} thay đổi)` : "", " · ", timeStr(o.editedAt), " ", dateStr(o.editedAt)), showDone && o.finishedAt && /*#__PURE__*/React.createElement("span", {
     className: "text-emerald-600"
-  }, "✓ trả ", timeStr(o.finishedAt), " bởi ", o.finishedBy)), o.editLog && o.editLog.length > 0 && /*#__PURE__*/React.createElement("div", {
+  }, "✓ trả ", timeStr(o.finishedAt), " ", dateStr(o.finishedAt), " bởi ", o.finishedBy)), o.editLog && o.editLog.length > 0 && /*#__PURE__*/React.createElement("div", {
     className: "mt-2 space-y-1"
   }, o.editLog.map((e, i) => /*#__PURE__*/React.createElement("div", {
     key: i,
@@ -9530,7 +9947,10 @@ function Toggle({
    Trang chính gọn: chia nhóm → bấm vào mở trang con (trượt vào như iPhone, vuốt mép trái để quay lại).
    Trong trang con, sửa gì cũng chỉ là BẢN NHÁP — bấm "Lưu" mới áp dụng cho mọi máy.
    Rời trang khi chưa lưu → hỏi "Lưu / Bỏ thay đổi / Ở lại". */
-const APP_VERSION = "01/12/2026 · v13";
+const APP_VERSION = "03/12/2026 · v14";
+try {
+  window.__appVersion = APP_VERSION;
+} catch {/* không có window */}
 const SET_PAGES = {
   "set:services": {
     label: "Dịch vụ & bảng giá",

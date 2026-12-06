@@ -2179,7 +2179,103 @@ function telegramSend(token, chatId, text) {
    - không có bàn phím → đóng hộp thoại (trừ hộp có neverClose, ví dụ form nhập thông tin khách)
    Phải ghi nhận ở pointerdown, vì đến lúc "click" thì ô nhập đã mất tiêu điểm rồi. */
 let kbWasOpen = false;
+
+/* ===== BÀN PHÍM CẢM ỨNG MÁY POS (Windows) — 06/12/2026 =====
+   Bàn phím cảm ứng Windows che nửa dưới màn hình → các ô phía dưới hộp thoại bị che, phải tắt bàn phím mới bấm được.
+   - Biết chính xác bàn phím cao bao nhiêu (navigator.virtualKeyboard — Chrome/Edge trên Windows) → hộp thoại trượt lên,
+     thu gọn vừa khoảng trống phía trên bàn phím, phần trong cuộn được; ô đang gõ luôn nằm trong vùng nhìn thấy.
+   - Phím Enter trên bàn phím = sang ô kế tiếp (ô cuối: hạ bàn phím) → gõ liền một mạch Tên → SĐT → Ghi chú → Địa chỉ…
+   Điện thoại (iPhone/Android) giữ nguyên cách cũ của trình duyệt. */
+const KB_CSS = `
+html.kb-open [data-overlay]{padding-bottom:var(--kb-h,0px)!important;transition:padding-bottom .22s cubic-bezier(.2,.8,.2,1)}
+html.kb-open [data-overlay]>*{max-height:calc(100vh - var(--kb-h,0px) - 12px)!important;overflow-y:auto;overscroll-behavior:contain;transition:max-height .22s cubic-bezier(.2,.8,.2,1)}
+html.kb-open [data-overlay]>*:has([data-cust-body]){overflow-y:hidden}
+[data-overlay]{transition:padding-bottom .22s cubic-bezier(.2,.8,.2,1)}
+`;
+let kbInset = 0;
+function kbBringIntoView() {
+  if (kbInset <= 0) return;
+  const a = document.activeElement;
+  if (!a || !/^(INPUT|TEXTAREA)$/.test(a.tagName)) return;
+  const r = a.getBoundingClientRect();
+  const bottomLimit = window.innerHeight - kbInset - 14;
+  if (r.bottom > bottomLimit || r.top < 8) {
+    try {
+      a.scrollIntoView({
+        block: "center",
+        behavior: "smooth"
+      });
+    } catch {
+      a.scrollIntoView();
+    }
+  }
+}
+function setKbInset(h) {
+  const v = Math.max(0, Math.round(h || 0));
+  if (v === kbInset) return;
+  kbInset = v;
+  const root = document.documentElement;
+  root.style.setProperty("--kb-h", v + "px");
+  root.classList.toggle("kb-open", v > 60);
+  if (v > 60) setTimeout(kbBringIntoView, 240); // đợi hộp thoại trượt lên xong
+}
+function setupTouchKeyboard() {
+  if (typeof window === "undefined" || window.__kbSetup) return;
+  window.__kbSetup = true;
+  window.__kbInset = () => kbInset;
+  try {
+    const st = document.createElement("style");
+    st.setAttribute("data-kb-css", "");
+    st.textContent = KB_CSS;
+    document.head.appendChild(st);
+  } catch {/* bỏ qua */}
+  /* Chỉ máy Windows có màn cảm ứng (máy POS) — điện thoại để trình duyệt tự lo như trước */
+  const vk = navigator.virtualKeyboard;
+  const winTouch = /Windows/i.test(navigator.userAgent || "") && (navigator.maxTouchPoints || 0) > 0;
+  if (vk && winTouch) {
+    try {
+      vk.overlaysContent = true; // app tự sắp xếp chỗ cho bàn phím
+      vk.addEventListener("geometrychange", () => {
+        const r = vk.boundingRect || {
+          height: 0,
+          top: 0,
+          bottom: 0
+        };
+        /* bàn phím nằm sát đáy màn hình → chừa đúng phần bị che; bàn phím "nổi" (kéo lên giữa) → không chừa */
+        const docked = r.height > 0 && r.bottom >= window.innerHeight - 4;
+        setKbInset(docked ? window.innerHeight - r.top : 0);
+      });
+    } catch {/* trình duyệt cũ: giữ nguyên cách cũ */}
+  }
+  document.addEventListener("focusin", () => {
+    if (kbInset > 0) setTimeout(kbBringIntoView, 60);
+  });
+  /* Enter = sang ô kế tiếp trong form có data-kb-flow (ô cuối: hạ bàn phím để thấy nút Xong) */
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Enter" || e.isComposing || e.shiftKey || e.ctrlKey || e.altKey) return;
+    const t = e.target;
+    if (!t || t.tagName !== "INPUT") return;
+    const flow = t.closest && t.closest("[data-kb-flow]");
+    if (!flow) return;
+    const list = [...flow.querySelectorAll("input, textarea")].filter(el => !el.disabled && !el.readOnly && !/^(hidden|checkbox|radio|button|submit|range|file)$/i.test(el.type || ""));
+    const i = list.indexOf(t);
+    if (i < 0) return;
+    e.preventDefault();
+    const next = list[i + 1];
+    if (next) {
+      next.focus();
+      try {
+        const n = (next.value || "").length;
+        next.setSelectionRange(n, n);
+      } catch {/* ô số không hỗ trợ — bỏ qua */}
+    } else {
+      t.blur();
+    }
+  }, true);
+}
+if (typeof window !== "undefined") setupTouchKeyboard();
 const backdropProps = (onClose, neverClose) => ({
+  "data-overlay": "",
   onPointerDown: e => {
     if (e.target !== e.currentTarget) return;
     const a = typeof document !== "undefined" ? document.activeElement : null;
@@ -5275,6 +5371,7 @@ function CustomerModal({
     size: 18
   }))), /*#__PURE__*/React.createElement("div", {
     "data-cust-body": true,
+    "data-kb-flow": true,
     className: "flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 space-y-3"
   }, /*#__PURE__*/React.createElement("div", {
     className: "grid gap-3 sm:grid-cols-2"
@@ -5305,10 +5402,12 @@ function CustomerModal({
     size: 16,
     className: "absolute left-3.5 top-3.5 text-slate-400"
   }), /*#__PURE__*/React.createElement("input", {
+    "data-cust-phone": true,
     value: phone,
     onChange: e => setPhone(e.target.value),
     placeholder: "Số điện thoại (báo Zalo khi xong)",
     inputMode: "tel",
+    enterKeyHint: "next",
     className: "w-full pl-10 pr-3 py-3 rounded-xl border border-slate-200 focus:outline-none focus:border-cyan-500"
   })), /*#__PURE__*/React.createElement("div", {
     className: "relative sm:col-span-2"
@@ -5316,9 +5415,11 @@ function CustomerModal({
     size: 16,
     className: "absolute left-3.5 top-3.5 text-slate-400"
   }), /*#__PURE__*/React.createElement("input", {
+    "data-cust-note": true,
     value: note,
     onChange: e => setNote(e.target.value),
     placeholder: "Ghi chú: đồ trắng giặt riêng, dễ phai...",
+    enterKeyHint: isDelivery ? "next" : "done",
     className: "w-full pl-10 pr-3 py-3 rounded-xl border border-slate-200 focus:outline-none focus:border-cyan-500"
   }))), /*#__PURE__*/React.createElement("button", {
     onClick: () => setIsDelivery(!isDelivery),
@@ -5350,9 +5451,11 @@ function CustomerModal({
     size: 16,
     className: "absolute left-3.5 top-3.5 text-slate-400"
   }), /*#__PURE__*/React.createElement("input", {
+    "data-cust-address": true,
     value: address,
     onChange: e => setAddress(e.target.value),
     placeholder: "Địa chỉ giao hàng (bắt buộc)",
+    enterKeyHint: "next",
     className: `w-full pl-10 pr-3 py-3 rounded-xl border bg-white focus:outline-none focus:border-cyan-500
                     ${tried && address.trim() === "" ? "border-rose-400" : "border-slate-200"}`
   }), tried && address.trim() === "" && /*#__PURE__*/React.createElement("div", {
@@ -5378,6 +5481,7 @@ function CustomerModal({
     className: "absolute left-3.5 top-3.5 text-slate-400"
   }), /*#__PURE__*/React.createElement(NumberField, {
     "data-ship-fee": true,
+    enterKeyHint: "done",
     emptyZero: true,
     maxLen: 8,
     value: shipFee,
@@ -9947,7 +10051,7 @@ function Toggle({
    Trang chính gọn: chia nhóm → bấm vào mở trang con (trượt vào như iPhone, vuốt mép trái để quay lại).
    Trong trang con, sửa gì cũng chỉ là BẢN NHÁP — bấm "Lưu" mới áp dụng cho mọi máy.
    Rời trang khi chưa lưu → hỏi "Lưu / Bỏ thay đổi / Ở lại". */
-const APP_VERSION = "03/12/2026 · v14";
+const APP_VERSION = "06/12/2026 · v15";
 try {
   window.__appVersion = APP_VERSION;
 } catch {/* không có window */}
